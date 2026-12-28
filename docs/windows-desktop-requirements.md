@@ -130,12 +130,11 @@ Windows 主机连接 USB 开关，Ubuntu 服务可通过 REST 直接调用，无
 | `usb_write` | `channel`、`level` | 按通道原名或英文别名写 0 或 1，核对反馈 |
 | `serial_command` | `hex_frame` | 执行一帧 HEX 并报告收发数据 |
 
-本机 Codex 配置示例如下。启用认证时让 Codex 进程继承对应的环境变量。关闭认证时移除 `bearer_token_env_var` 一行。
+免令牌时 HTTP 直连，示例如下。填写令牌时按[带令牌模板](clients/README.md)改用 stdio，令牌写入当前项目的 `.codex/config.toml` 或 `.cursor/mcp.json` 中 usb-power 服务的 `env.USB_POWER_MCP_TOKEN`。转发脚本在本机读取并为 Windows 请求附加 Bearer 头。无需外部环境变量，明文配置和备份不得提交。
 
 ~~~toml
 [mcp_servers.usb-power]
 url = "http://127.0.0.1:8766/mcp"
-bearer_token_env_var = "USB_POWER_MCP_TOKEN"
 ~~~
 
 ### 4.5 REST API
@@ -202,7 +201,7 @@ curl -fsS "${auth[@]}" -H 'Content-Type: application/json' \
 
 Ubuntu 运行 Codex 或 Cursor，通过 Windows 的 `usb-power` 服务控制开发板 5V 和 D+/D−。实际固件传输由能访问烧录器的主机完成。客户端只配置 USB Power。
 
-- [AI 配置提示词](clients/AI-setup.md)仅要求 Windows IP，密钥变量可选。自动识别当前工程和客户端，不要求 Ubuntu IP 或板卡资料。未提供密钥时省略认证字段。
+- [AI 配置提示词](clients/AI-setup.md)仅要求 Windows IP，令牌值可选。自动识别当前工程和客户端，不要求 Ubuntu IP 或板卡资料。未提供密钥时省略认证字段。
 - [安装清单](clients/README.md)提供两种客户端的本机及局域网 MCP 模板、USB-POWER.md 项目记录、独立 Skill 和 Cursor 规则。Codex 配置位于 `.codex`，Skill 安装到 `.agents/skills/usb-power`。Cursor 使用 `.cursor`。
 - 安装程序应支持预览、备份及重复执行，保留其他服务和已有接线说明。同名服务冲突时停止，不静默改写。
 - 首次验收仅用 `usb_status`。写入前核实模式、目标和权限，完成后回读两路。超时停止后续动作，不自动重发。
@@ -238,8 +237,8 @@ Ubuntu 运行 Codex 或 Cursor，通过 Windows 的 `usb-power` 服务控制开�
 - [ ] Ubuntu 真机分别测试开关电源、数据和 3 秒电源循环，核对每次操作的反馈及另一通道状态。
 - [ ] 验证循环等待期间不会插入其他硬件操作，正常停止流程等待恢复上电完成。
 
-- [ ] 分别在 Ubuntu 的 Codex 和 Cursor 加载项目配置，验证无令牌和有令牌两种场景，确认环境变量生效且保留原有服务。
-- [ ] 用 AI 提示词在已有固件工程试配，验收只读调用、无明文令牌、无写入或烧录操作。另行核对实际数据路径及板级时序。
+- [ ] 分别在 Ubuntu 的 Codex 和 Cursor 加载项目配置，验证无令牌和有令牌两种场景，确认无外部环境变量时项目 env 生效且保留原有服务。
+- [ ] 用 AI 提示词在已有固件工程试配，验收只读调用、无令牌回显或提交、无写入或烧录操作。另行核对实际数据路径及板级时序。
 
 ### 5.3 本地回归命令
 

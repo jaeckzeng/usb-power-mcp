@@ -1,7 +1,10 @@
 """Install project templates without replacing existing entries. Python 3.11+."""
 import argparse
+import getpass
+import sys
 import ipaddress
 import json
+import re
 from pathlib import Path
 import tempfile
 import tomllib
@@ -18,6 +21,10 @@ def install(root, client, host, port, token, dry_run):
         raise ValueError("Use a concrete IPv4 address and port 1..65535")
     profile = "lan" if not addr.is_loopback else "local"
     url = f"http://{addr}:{port}/mcp"
+    token = token.strip()
+    if token and (not token.isascii() or not token.isprintable() or " " in token
+                  or token == "TOKEN_VALUE"):
+        raise ValueError("Invalid USB Power token")
     plan = []
     def destination(rel):
         path = root / rel
@@ -35,7 +42,22 @@ def install(root, client, host, port, token, dry_run):
             return
         plan.append((path, data))
 
+    if token:
+        bridge = destination(f".{client}/usb_power_stdio.py")
+        source = (BASE / "usb_power_stdio.py").read_bytes()
+        if bridge.exists() and bridge.read_bytes() != source:
+            raise ValueError("Different bridge already exists: " + str(bridge))
+        add(bridge.relative_to(root), source)
+
     def template(folder, ext):
+        if token:
+            name = "config.token.toml" if folder == "codex" else "mcp.token.json"
+            data = (BASE / folder / name).read_text("utf-8")
+            replacements = {"python3":sys.executable, "BRIDGE_PATH":str(bridge),
+                            "http://WINDOWS_IP:8766/mcp":url, "TOKEN_VALUE":token}
+            return re.sub(r'"(python3|BRIDGE_PATH|http://WINDOWS_IP:8766/mcp|TOKEN_VALUE)"',
+                          lambda m: json.dumps(replacements[m[1]],ensure_ascii=False), data)
+
         prefix = "config" if folder == "codex" else "mcp"
         suffix = ".lan" if profile == "lan" else ""
         data = (BASE / folder / f"{prefix}{suffix}.{ext}").read_text("utf-8")
@@ -48,8 +70,6 @@ def install(root, client, host, port, token, dry_run):
         old = path.read_bytes() if path.is_file() else b""
         cfg = tomllib.loads(old.decode("utf-8-sig"))
         snippet = template("codex", "toml")
-        if token:
-            snippet += 'bearer_token_env_var = "USB_POWER_MCP_TOKEN"\n'
         current = cfg.get("mcp_servers", {}).get("usb-power")
         guidance, server = snippet.split("\n\n", 1)
         data = old.decode("utf-8-sig")
@@ -70,8 +90,6 @@ def install(root, client, host, port, token, dry_run):
         cfg = json.loads(path.read_text("utf-8-sig")) if path.is_file() else {}
         servers = cfg.setdefault("mcpServers", {})
         entry = json.loads(template("cursor", "json"))["mcpServers"]["usb-power"]
-        if token:
-            entry["headers"] = {"Authorization": "Bearer ${env:USB_POWER_MCP_TOKEN}"}
         if "usb-power" not in servers:
             servers["usb-power"] = entry
             add(rel, (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode(), True)
@@ -107,10 +125,11 @@ if __name__ == "__main__":
     parser.add_argument("--client", choices=["codex","cursor"], required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
-    parser.add_argument("--token", action="store_true", help="Require USB_POWER_MCP_TOKEN via the client environment")
+    parser.add_argument("--token", action="store_true", help="Prompt privately for a token stored in project MCP env")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        install(args.project,args.client,args.host,args.port,args.token,args.dry_run)
+        token = getpass.getpass("USB Power token (blank for none): ") if args.token else ""
+        install(args.project,args.client,args.host,args.port,token,args.dry_run)
     except (ValueError, OSError, TypeError, AttributeError) as exc:
         parser.error(str(exc))

@@ -36,6 +36,7 @@ try {
     ./python.exe -B -X utf8 test_acl.py
     ./python.exe -B -X utf8 test_access.py
     ./python.exe -B -X utf8 ../docs/clients/test_templates.py
+    ./python.exe -B -X utf8 test_stdio.py
 } finally { Pop-Location }
 Compress-Archive -Path $app -DestinationPath dist/usb-power-mcp-win64.zip -Force
 

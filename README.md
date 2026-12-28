@@ -36,7 +36,7 @@ python desktop.py
 4. 点击生成即启用认证。令牌用 Windows DPAPI 加密保存在当前用户 %LOCALAPPDATA%\USB-Power-MCP\token.dpapi，退出或升级后继续使用。复制可取回令牌，重新生成需确认并同步更新客户端。取消勾选只关闭校验，重新勾选复用旧值。
 5. 关闭认证后白名单中的客户端均可按写权限操作设备。局域网免令牌启动需确认。HTTP 明文传输，仅限可信网络。服务冷启动仍需手动启动。
 6. 无界面模式 config.json 的 allow 可使用字符串数组。token_enabled 为 true 时必须设置环境变量 USB_POWER_MCP_TOKEN（至少 32 个无空格可打印 ASCII 字符），false 时忽略令牌。旧配置未指定该项时，局域网仍强制令牌。
-7. 启用认证时，Codex 的 MCP 配置加上 bearer_token_env_var = "USB_POWER_MCP_TOKEN"，确保 Codex 进程继承该变量。
+7. Codex 和 Cursor 使用各自项目配置内的 `env`，无需设置系统环境变量。见[客户端安装说明](docs/clients/README.md)。
 
 Ubuntu 示例（默认免令牌，启用认证时再设置 USB_POWER_MCP_TOKEN）
 
@@ -60,7 +60,7 @@ curl -fsS "${auth[@]}" "$base/api/status"
 
 ## Ubuntu 远程嵌入式开发 · Codex 与 Cursor
 
-**只填 Windows IP 即可。** 打开[AI 配置提示词](docs/clients/AI-setup.md)，替换 `WINDOWS_IP`，粘贴到当前项目的 Codex 或 Cursor。密钥留空时只配置 URL。需要认证时填密钥环境变量名，不粘贴密钥值。
+**只填 Windows IP 即可。** 打开[AI 配置提示词](docs/clients/AI-setup.md)，替换 `WINDOWS_IP`，粘贴到当前项目的 Codex 或 Cursor。密钥留空时只配置 URL。令牌可留空。非空时使用客户端配置内的 `env`。如不希望将令牌发给 AI，使用安装脚本的 `--token` 隐藏输入。
 
 本例中 `10.0.0.93` 是 Ubuntu 开发机，只用于 Windows 端的允许来源。客户端自动使用当前工作区，无需提供 Ubuntu 地址或工程目录。
 
@@ -96,7 +96,7 @@ Windows 主机负责把网络请求转成 USB 串口操作。**控制通道与�
 
 ### 让 AI 安装 MCP、Skill 和项目说明
 
-在固件工程中打开 [AI 配置提示词](docs/clients/AI-setup.md)，只需替换 Windows IP。也可以按[完整安装清单](docs/clients/README.md)使用脚本或手动合并。默认无认证，提供密钥变量时才添加认证字段。
+在固件工程中打开 [AI 配置提示词](docs/clients/AI-setup.md)，只需替换 Windows IP。也可以按[完整安装清单](docs/clients/README.md)使用脚本或手动合并。默认无认证，填写令牌时使用 [Codex 认证模板](docs/clients/codex/config.token.toml) 或 [Cursor 认证模板](docs/clients/cursor/mcp.token.json) 与本地转发脚本。请勿提交含明文令牌的配置。
 
 | 客户端 | 本机 / 远程 MCP | 项目说明 | Skill 与规则 |
 | --- | --- | --- | --- |

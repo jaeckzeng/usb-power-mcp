@@ -1,6 +1,7 @@
 """Exercise the same installer used by the portable ZIP."""
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -13,7 +14,7 @@ with TemporaryDirectory() as folder:
     def run(client, project, *extra, fail=False):
         env = dict(os.environ, HOME=folder, USERPROFILE=folder)
         result = subprocess.run([sys.executable, str(script), "--client", client,
-            "--project", str(project), *extra], env=env, capture_output=True)
+            "--project", str(project), *extra], env=env, capture_output=True, input=b"")
         assert (result.returncode != 0) == fail, result.stderr
 
     for client in ["cursor","codex"]:
@@ -38,6 +39,7 @@ with TemporaryDirectory() as folder:
         file = base/("config.toml" if client=="codex" else "mcp.json")
         old = file.read_bytes()
         assert b"http://127.0.0.1:8766/mcp" in old
+        assert b"USB_POWER_MCP_TOKEN" not in old
         if client=="codex":
             assert ".agents/skills/" in tomllib.loads(old.decode())["developer_instructions"]
         (base/"USB-POWER.md").write_text("custom")
@@ -59,14 +61,17 @@ with TemporaryDirectory() as folder:
         assert set(servers)=={"other","usb-power"}
         secured = home/(client+" auth")
         secured.mkdir()
-        run(client,secured,"--host","192.168.2.3","--token")
+        install = runpy.run_path(str(script))["install"]
+        secret = "test-only-" + "x"*32
+        install(secured,client,"192.168.2.3",8766,secret,False)
         text = (secured/base.name/file.name).read_text()
         if client=="codex":
             server = tomllib.loads(text)["mcp_servers"]["usb-power"]
-            assert server["bearer_token_env_var"]=="USB_POWER_MCP_TOKEN"
         else:
             server = json.loads(text)["mcpServers"]["usb-power"]
-            assert server["headers"]=={"Authorization":"Bearer ${env:USB_POWER_MCP_TOKEN}"}
-        assert server["url"]=="http://192.168.2.3:8766/mcp"
+        assert server["env"] == {"USB_POWER_MCP_TOKEN":secret}
+        assert server["args"][-1]=="http://192.168.2.3:8766/mcp"
+        assert Path(server["args"][1]).read_bytes()==script.with_name("usb_power_stdio.py").read_bytes()
+        assert "url" not in server and secret not in str(server["args"])
     assert len(list((home/".usb-power-mcp/backups").iterdir()))==2
 print("Client templates PASS")

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "usb-power": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "BRIDGE_PATH",
+        "http://WINDOWS_IP:8766/mcp"
+      ],
+      "env": {
+        "USB_POWER_MCP_TOKEN": "TOKEN_VALUE"
+      }
+    }
+  }
+}

@@ -1,0 +1,107 @@
+name: Windows portable release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: '发布渠道（build 仅生成开发包）'
+        type: choice
+        options: [build, preview, stable]
+        default: build
+        required: true
+      version:
+        description: '正式版填写主窗口版本，例如 v1.0.0'
+        type: string
+      notes:
+        description: '发布说明（留空自动生成）'
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify stable version
+        if: inputs.channel == 'stable'
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:VERSION -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or
+              (Get-Content desktop.py) -cnotcontains ('TITLE = "USB Power MCP ' + $env:VERSION + '"')) {
+            throw 'The release version must match the desktop title.'
+          }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Build, test and verify the extracted EXE
+        shell: pwsh
+        run: |
+          ./tools/test_portable_headers.ps1
+          ./package.ps1
+          $zip = Get-Item dist/usb-power-mcp-win64.zip
+          $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($zip.Name)" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          "Commit $env:GITHUB_SHA / SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ github.sha }}
+          path: |
+            dist/usb-power-mcp-win64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.channel == 'preview' || inputs.channel == 'stable')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-${{ github.sha }}
+      - name: Verify and publish the tested ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile("usb-power-mcp-win64.zip") as archive:
+              headers = [name for name in archive.namelist() if name.lower().endswith(".h")]
+              if headers:
+                  raise SystemExit(f"Unexpected headers in release ZIP: {headers}")
+          PY
+          if [[ "$CHANNEL" == stable ]]; then
+            tag="$VERSION"
+            flags=(--latest)
+          else
+            tag="preview-$GITHUB_RUN_NUMBER"
+            flags=(--prerelease --latest=false)
+          fi
+          if gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref' | grep -Fx "refs/tags/$tag"; then
+            echo "Tag $tag already exists. Choose a new version."
+            exit 1
+          fi
+          if [[ -n "$NOTES" ]]; then
+            flags+=(--notes "$NOTES")
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$tag" usb-power-mcp-win64.zip SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --title "USB Power MCP $tag · Windows x64" "${flags[@]}"

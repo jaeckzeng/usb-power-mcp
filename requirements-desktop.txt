@@ -1,0 +1,4 @@
+-r requirements.txt
+wxPython==4.2.3
+pyserial==3.5
+pywin32==311; sys_platform=="win32"

@@ -1,0 +1,10 @@
+{
+  "listen": "127.0.0.1",
+  "port": 8766,
+  "allow": ["127.0.0.1/32"],
+  "mode": "mock",
+  "com": "COM20",
+  "baudrate": 9600,
+  "aliases": {},
+  "outputs": ["POWER","DATA"]
+}

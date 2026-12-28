@@ -1,0 +1,41 @@
+import unittest
+from unittest.mock import Mock
+from control import Controller, PINS, frame
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_commands(self):
+        for ch, name in enumerate(PINS, 1):
+            ctrl = Controller("mock", PINS)
+            for op, expected in enumerate((None,None,0,1,0,0)):
+                tx = f"A0 0{ch} 0{op} A{ch+op}"
+                result = ctrl.command(tx)
+                self.assertEqual(result["state"], expected)
+                self.assertEqual(result["tx"], tx)
+                self.assertEqual(ctrl.read()["levels"][name], (0,1,0,1,0,0)[op])
+            self.assertEqual(ctrl.raw, 0)
+
+    def test_alias_and_permissions(self):
+        ctrl = Controller("mock", ["DATA"], aliases={"DATA":"dmdp"})
+        ctrl.write("DMDP",1)
+        self.assertEqual(ctrl.read()["levels"], {"POWER":0,"DATA":1})
+        for cmd in ("A00103A4","A00101A2","A00104A5","A00205A6","A00305A8","FF","xx"):
+            with self.assertRaises(ValueError):
+                ctrl.command(cmd)
+
+    def test_reply(self):
+        dev = Mock()
+        dev.write.return_value = 4
+        ctrl = Controller("serial", PINS, dev)
+        for rx in (b"",frame(2,1),frame(1,0),bytes.fromhex("A00101FF")):
+            dev.read.return_value = rx
+            with self.assertRaises(IOError):
+                ctrl.write("POWER",1)
+        dev.write.assert_called_with(bytes.fromhex("A00103A4"))
+        dev.read.reset_mock()
+        ctrl.command("A00201A3")
+        dev.read.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,7 @@
 import os, sys, json, secrets, socket, ipaddress, traceback
 from pathlib import Path
 
-TITLE = "USB Power MCP v1.0.0"
+TITLE = "USB Power MCP v1.1.0"
 restore_event = None
 
 if sys.platform == "win32":
@@ -41,6 +41,8 @@ from ui_text import EN, diagnostic
 import wx.adv
 from serial.tools.list_ports import comports
 from service import Service, probe_device
+from server import networks
+from token_store import TokenStore
 from devices import exclusions, save_exclusions
 from threading import Thread
 from control import PINS, validate_aliases
@@ -153,11 +155,21 @@ class Frame(wx.Frame):
         row("监听 IPv4", self.host,wx.StaticText(p,label="端口"),self.port)
         self.allow = wx.TextCtrl(p,value=", ".join(cfg.get("allow",["127.0.0.1/32"])))
         row("允许来源",self.allow)
-        box.Add(wx.StaticText(p,label="多个网段用逗号分隔，例如 192.168.1.0/24, 10.0.0.8/32"),0,wx.BOTTOM,10)
-        self.token = wx.TextCtrl(p,style=wx.TE_PASSWORD)
-        generate = btn("生成",lambda e:self.token.SetValue(secrets.token_urlsafe(32)))
+        box.Add(wx.StaticText(p,label="多个 IP 或 CIDR 用逗号分隔。加入 127.0.0.1 可同时本机访问。"),0,wx.BOTTOM,8)
+        self.store = TokenStore(HOME / "token.dpapi")
+        try:
+            stored = self.store.load()
+        except Exception:
+            stored = ""
+            wx.CallAfter(self.alert,self.tr("无法读取已保存的令牌，请检查 Windows 用户或重新生成。"))
+        self.auth = wx.CheckBox(p,label="启用令牌认证")
+        self.auth.SetValue(cfg.get("token_enabled",bool(stored) or self.host.Value!="127.0.0.1"))
+        self.auth.Bind(wx.EVT_CHECKBOX,self.toggle_auth)
+        box.Add(self.auth,0,wx.BOTTOM,5)
+        self.token = wx.TextCtrl(p,value=stored,style=wx.TE_PASSWORD|wx.TE_READONLY)
+        generate = btn("生成",self.generate_token)
         row("访问令牌", self.token, generate, btn("复制",lambda e:self.copy(self.token.Value)))
-        box.Add(wx.StaticText(p,label="局域网需令牌。仅在可信网络使用 HTTP，退出程序后令牌清除。"),0,wx.BOTTOM,self.FromDIP(18))
+        box.Add(wx.StaticText(p,label="令牌加密保存，关闭认证不删除。HTTP 仅限可信网络。"),0,wx.BOTTOM,10)
         box.AddStretchSpacer()
         section("界面语言 / Language")
         self.zh = wx.RadioButton(p, label="简体中文", style=wx.RB_GROUP)
@@ -219,10 +231,10 @@ class Frame(wx.Frame):
                                  7 * self.history.GetCharHeight() + self.FromDIP(30)))
         self.history_rows = ()
         box.Add(self.history, 1, wx.EXPAND)
-        self.fields = [self.baud,self.device,refresh,self.probe_btn,self.exclude_btn,self.manage_btn,*self.pins,*self.alias_fields.values(),self.host,self.port,self.allow,self.token,generate,self.startbtn]
+        self.fields = [self.baud,self.device,refresh,self.probe_btn,self.exclude_btn,self.manage_btn,*self.pins,*self.alias_fields.values(),self.host,self.port,self.allow,self.auth,self.token,generate,self.startbtn]
         self.panel = p
         self.labels = [(c, c.Label) for c in p.Children
-                       if isinstance(c, (wx.StaticText, wx.Button)) and c != self.status and c.Label in EN]
+                       if isinstance(c, (wx.StaticText, wx.Button, wx.CheckBox)) and c != self.status and c.Label in EN]
         self.alias_hint = entry.GetToolTipText()
         # Reserve space for both languages so switching never resizes the window.
         for control, source in self.labels:
@@ -248,6 +260,28 @@ class Frame(wx.Frame):
 
     def detail(self, text):
         return diagnostic(text) if self.english else str(text)
+
+    def toggle_auth(self,event):
+        old = self.saved.get("token_enabled",not self.auth.Value)
+        self.saved["token_enabled"] = self.auth.Value
+        try:
+            self.save_settings()
+        except OSError as exc:
+            self.saved["token_enabled"] = old
+            self.auth.SetValue(old)
+            self.alert(exc)
+
+    def generate_token(self,event):
+        if self.store.path.exists() and wx.MessageBox(
+                self.tr("重新生成将使旧令牌失效，继续？"),TITLE,
+                wx.YES_NO|wx.NO_DEFAULT|wx.ICON_WARNING,self)!=wx.YES:
+            return
+        try:
+            self.token.ChangeValue(self.store.generate())
+            self.auth.SetValue(True)
+            self.toggle_auth(None)
+        except Exception as exc:
+            self.alert(exc)
 
     def save_settings(self):
         data = dict(self.saved, language="en" if self.english else "zh")
@@ -426,16 +460,21 @@ class Frame(wx.Frame):
         try:
             com,sn = self.devices[self.device.GetSelection()]
             host = ipaddress.IPv4Address(self.host.Value.strip())
-            nets = [str(ipaddress.IPv4Network(n.strip())) for n in self.allow.Value.replace("，",",").split(",")]
+            nets = [str(n) for n in networks(self.allow.Value)]
             if host.is_unspecified or host.is_multicast or "0.0.0.0/0" in nets:
                 raise ValueError("请选择具体的监听地址和来源网段")
-            token = self.token.Value
-            if (not host.is_loopback and len(token)<32) or (token and (not token.isascii() or not token.isprintable() or " " in token)):
-                raise ValueError("请点击生成令牌，局域网至少需要 32 个非空格 ASCII 字符")
+            token = self.token.Value if self.auth.Value else ""
+            if self.auth.Value and not token:
+                raise ValueError(self.tr("请先生成令牌。"))
+            if not host.is_loopback and not self.auth.Value:
+                warning = self.tr("未启用令牌，以下来源可直接控制设备。确认启动？")
+                if wx.MessageBox(warning+"\n"+", ".join(nets),TITLE,
+                                 wx.YES_NO|wx.NO_DEFAULT|wx.ICON_WARNING,self)!=wx.YES:
+                    return
             aliases = validate_aliases(self.alias_values())
             pins = [x.Label for x in self.pins if x.Value]
             cfg = dict(com=com,serial=sn,baudrate=self.baud.Value,mode="serial" if sn else "mock",outputs=pins, aliases=aliases,
-                       listen=str(host),port=self.port.Value,allow=nets)
+                       listen=str(host),port=self.port.Value,allow=nets,token_enabled=self.auth.Value)
             if sn:
                 msg = f"Start USB Power on {com}? Writable: {pins}" if self.english else f"确认 {com} 为 USB 开关设备？允许写入 {pins}"
 

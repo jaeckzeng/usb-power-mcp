@@ -1,4 +1,10 @@
 import hmac
+import socket
+import re
+from contextlib import ExitStack, contextmanager
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 import ipaddress as ip
 import json
 import os
@@ -19,22 +25,91 @@ def open_device(cfg):
     return serial.Serial(cfg["com"], cfg.get("baudrate",9600), timeout=.5, write_timeout=.5)
 
 
+def networks(values):
+    if isinstance(values, str):
+        values = re.split(r"[,，;；\s]+", values.strip())
+    if not isinstance(values, list) or not values or not all(isinstance(x,str) for x in values):
+        raise ValueError("Specify allowed IPv4 addresses or networks")
+    nets = list(dict.fromkeys(ip.IPv4Network(x.strip()) for x in values))
+    if any(n.prefixlen == 0 for n in ip.collapse_addresses(nets)):
+        raise ValueError("Allowing all IPv4 addresses is disabled")
+    return nets
+
+
+def addresses(cfg):
+    host = ip.IPv4Address(cfg["listen"])
+    if host.is_unspecified or host.is_multicast or host == ip.IPv4Address("255.255.255.255"):
+        raise ValueError("Specify a local IPv4 address")
+    result = [str(host)]
+    if not host.is_loopback and any(ip.IPv4Address("127.0.0.1") in n for n in networks(cfg["allow"])):
+        result.append("127.0.0.1")
+    return result
+
+
+@contextmanager
+def listeners(cfg):
+    with ExitStack() as stack:
+        sockets = []
+        for addr in addresses(cfg):
+            sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            sock.bind((addr, cfg["port"]))
+            sockets.append(sock)
+        yield sockets
+
+
+async def rest(request, ctrl):
+    path = request.url.path
+    if path in ("/api/status", "/api/health"):
+        if request.method != "GET":
+            return JSONResponse({"error":"GET required"},405)
+        if path == "/api/health":
+            return JSONResponse({"mode":ctrl.mode,"ok":not ctrl.error},503 if ctrl.error else 200)
+        return JSONResponse(await run_in_threadpool(ctrl.read,"REST"))
+    match = re.fullmatch(r"/api/(power|data)/(on|off|toggle|query)",path)
+    if not match and path not in ("/api/power/cycle","/api/serial"):
+        return JSONResponse({"error":"Unknown endpoint"},404)
+    if request.method != "POST":
+        return JSONResponse({"error":"POST required"},405)
+    if match:
+        channel, action = match.groups()
+        index = ("off","on","toggle","query").index(action)
+        result = await run_in_threadpool(ctrl.write,channel,index,"REST")
+    else:
+        payload = await request.body()
+        body = json.loads(payload) if payload else {}
+        if not isinstance(body,dict):
+            raise ValueError("Expected JSON object")
+        if path == "/api/serial":
+            if not isinstance(body.get("hex_frame"),str):
+                raise ValueError("Expected hex_frame")
+            result = await run_in_threadpool(ctrl.command,body["hex_frame"],"REST")
+        else:
+            if set(body) - {"delay_ms"}:
+                raise ValueError("Expected delay_ms")
+            result = await run_in_threadpool(ctrl.cycle,body.get("delay_ms",3000))
+    return JSONResponse(result)
+
+
 def build(cfg, token):
     host = ip.IPv4Address(cfg["listen"])
     port = cfg["port"]
     if host.is_unspecified or host.is_multicast or type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Specify one local interface IPv4 address and valid port")
-    nets = [ip.IPv4Network(x) for x in cfg["allow"]]
-    if not nets or any(net.prefixlen == 0 for net in nets):
-        raise ValueError("Specify allowed IPv4 networks, /0 disabled")
-    if not host.is_loopback and len(token) < 32:
-        raise ValueError("Set USB_POWER_MCP_TOKEN (at least 32 characters) for LAN")
-    expected = ("Bearer " + token).encode("ascii")
-    authority = f"{host}:{port}"
+    nets = networks(cfg["allow"])
+    enabled = cfg.get("token_enabled", bool(token) or not host.is_loopback)
+    if type(enabled) is not bool:
+        raise ValueError("token_enabled must be true or false")
+    if enabled and (len(token)<32 or not token.isascii() or not token.isprintable() or " " in token):
+        raise ValueError("Set USB_POWER_MCP_TOKEN (32+ non-space ASCII characters)")
+    expected = ("Bearer " + token).encode("ascii") if enabled else None
+    authorities = [f"{addr}:{port}" for addr in addresses(cfg)]
+    origins = ["http://" + addr for addr in authorities]
     mcp = FastMCP("usb-power", stateless_http=True, json_response=True,
                   transport_security=TransportSecuritySettings(
-                      enable_dns_rebinding_protection=True, allowed_hosts=[authority],
-                      allowed_origins=["http://" + authority]))
+                      enable_dns_rebinding_protection=True, allowed_hosts=authorities,
+                      allowed_origins=origins))
     outputs = cfg["outputs"]
     if not isinstance(outputs, list) or len(set(outputs)) != len(outputs):
         raise ValueError("Invalid outputs")
@@ -87,9 +162,24 @@ def build(cfg, token):
             auth = [v for k,v in headers if k == b"authorization"]
             if not allowed:
                 return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
-            if token and (len(auth) != 1 or not hmac.compare_digest(auth[0], expected)):
+            if enabled and (len(auth) != 1 or not hmac.compare_digest(auth[0], expected)):
                 return await PlainTextResponse("Unauthorized", 401,
                     headers={"WWW-Authenticate":"Bearer"})(scope, receive, send)
+            if scope["path"].startswith("/api/"):
+                req = Request(scope, receive)
+                if (req.headers.getlist("host") not in [[a] for a in authorities]
+                        or any(o not in origins for o in req.headers.getlist("origin"))
+                        or req.headers.get("sec-fetch-site") == "cross-site"):
+                    return await PlainTextResponse("Forbidden",403)(scope,receive,send)
+                try:
+                    response = await rest(req, controller)
+                except PermissionError as exc:
+                    response = JSONResponse({"error":str(exc)},403)
+                except ValueError as exc:
+                    response = JSONResponse({"error":str(exc)},400)
+                except (OSError,RuntimeError) as exc:
+                    response = JSONResponse({"error":str(exc)},503)
+                return await response(scope,receive,send)
         await inner(scope, receive, send)
 
     if mode == "serial":
@@ -103,8 +193,9 @@ if __name__ == "__main__":
     application, hardware = build(config, os.getenv("USB_POWER_MCP_TOKEN", ""))
     try:
         print("Mode:", config["mode"], "Outputs:", config["outputs"], flush=True)
-        uvicorn.run(application, host=config["listen"], port=config["port"],
-                    proxy_headers=False, ws="none", access_log=False)
+        with listeners(config) as sockets:
+            uvicorn.Server(uvicorn.Config(application,proxy_headers=False,ws="none",
+                                          access_log=False)).run(sockets=sockets)
     finally:
         if hardware:
             hardware.close()

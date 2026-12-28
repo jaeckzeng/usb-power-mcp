@@ -5,6 +5,8 @@ Windows 桌面工具，通过 CH340（1A86:7523）分别控制 USB 5V 和 D+/D�
 
 [产品与 Windows 桌面需求及验收记录](docs/windows-desktop-requirements.md)
 
+[用 AI 快速配置 Codex 或 Cursor，只需 Windows IP](docs/clients/AI-setup.md)
+
 ## 启动
 
 本地开发版依赖 runtime 和 build/app，更新源码后退出应用并运行 ./build-local.ps1 重新构建。run-local.cmd 同样使用独立 EXE。
@@ -24,10 +26,90 @@ python desktop.py
 再运行 python server.py。不要和桌面服务同时使用同一端口或设备。
 桌面设置和日志独立保存在 %LOCALAPPDATA%\USB-Power-MCP。
 允许写入的通道由勾选框或 outputs 决定，取消勾选后仍可查询。
-局域网需选择具体 IPv4、限定来源网段，设置至少 32 字符令牌（无界面使用 USB_POWER_MCP_TOKEN）。
-桌面令牌不保存。HTTP 明文传输，仅限可信网络。
+## v1.1.0 局域网及 Ubuntu 调用
 
-## Codex
+旧版 v1.0.0 不支持以下 REST 和持久令牌功能。请先停止服务，修改设置，再保存并启动。
+
+1. 监听 IPv4 选择 Windows 网卡地址，将下文 WINDOWS_IP 替换为该地址。端口 8766。
+2. 允许来源可填 127.0.0.1,10.0.0.93,10.0.0.25 或混合 CIDR，如 127.0.0.1,10.0.0.93,192.168.6.0/24。支持中英文逗号、分号、空格，单 IP 等价于 /32。
+3. 选用局域网地址且允许 127.0.0.1 时，同时监听本机回环。两个入口共用权限和令牌。防火墙仅放行需要的地址。
+4. 点击生成即启用认证。令牌用 Windows DPAPI 加密保存在当前用户 %LOCALAPPDATA%\USB-Power-MCP\token.dpapi，退出或升级后继续使用。复制可取回令牌，重新生成需确认并同步更新客户端。取消勾选只关闭校验，重新勾选复用旧值。
+5. 关闭认证后白名单中的客户端均可按写权限操作设备。局域网免令牌启动需确认。HTTP 明文传输，仅限可信网络。服务冷启动仍需手动启动。
+6. 无界面模式 config.json 的 allow 可使用字符串数组。token_enabled 为 true 时必须设置环境变量 USB_POWER_MCP_TOKEN（至少 32 个无空格可打印 ASCII 字符），false 时忽略令牌。旧配置未指定该项时，局域网仍强制令牌。
+7. 启用认证时，Codex 的 MCP 配置加上 bearer_token_env_var = "USB_POWER_MCP_TOKEN"，确保 Codex 进程继承该变量。
+
+Ubuntu 示例（默认免令牌，启用认证时再设置 USB_POWER_MCP_TOKEN）
+
+~~~bash
+base=http://WINDOWS_IP:8766
+auth=()
+if [[ -n "${USB_POWER_MCP_TOKEN:-}" ]]; then
+  auth=(-H "Authorization: Bearer $USB_POWER_MCP_TOKEN")
+fi
+curl -fsS "${auth[@]}" "$base/api/status"
+~~~
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| POST | /api/power/on、/api/power/off、/api/power/toggle、/api/power/query | 5V 开关 |
+| POST | /api/data/on、/api/data/off、/api/data/toggle、/api/data/query | D+ 和 D− 开关 |
+| POST | /api/power/cycle | 可选 JSON {"delay_ms":3000}，允许 100 至 30000 毫秒，期间其他硬件操作等待 |
+| POST | /api/serial | JSON {"hex_frame":"A0 01 05 A6"} |
+
+401 表示认证失败，403 表示来源或权限受限。通信异常先查询实际状态，避免重复翻转。
+
+## Ubuntu 远程嵌入式开发 · Codex 与 Cursor
+
+**只填 Windows IP 即可。** 打开[AI 配置提示词](docs/clients/AI-setup.md)，替换 `WINDOWS_IP`，粘贴到当前项目的 Codex 或 Cursor。密钥留空时只配置 URL。需要认证时填密钥环境变量名，不粘贴密钥值。
+
+本例中 `10.0.0.93` 是 Ubuntu 开发机，只用于 Windows 端的允许来源。客户端自动使用当前工作区，无需提供 Ubuntu 地址或工程目录。
+
+### 连接模型
+
+~~~mermaid
+flowchart LR
+    subgraph U["Ubuntu 开发机 · 10.0.0.93"]
+      A["Codex / Cursor"]
+      B["固件源码、编译和测试"]
+      A --> B
+    end
+    subgraph W["Windows 硬件主机 · WINDOWS_IP"]
+      P["USB Power MCP · 8766"]
+    end
+    A -->|"HTTP /mcp"| P
+    P -->|"CH340 串口"| S["USB 开关"]
+    S -->|"CH1 5V · CH2 D+/D−"| D["目标开发板"]
+    B -.->|"固件交付"| F["可访问烧录器的主机及烧录工具"]
+    F -.->|"实际烧录链路"| D
+~~~
+
+Windows 主机负责把网络请求转成 USB 串口操作。**控制通道与固件传输通道需要分别确认。** CH2 控制 D+/D− 通断，不能通过 MCP 把 Windows 的 USB 设备映射到 Ubuntu。
+
+- 烧录器接在 Ubuntu 时，在 Ubuntu 执行项目已有的烧录命令。若依赖 CH2，先核对数据线的上游主机确为 Ubuntu。
+- 烧录器只在 Windows 可见时，需要另行配置固件传输和 Windows 端烧录工具。本项目未提供远程命令执行或 USB 转发。
+- 仅连接 MCP 时无需填写板卡信息。实物通断前确认目标设备，避免中断正在执行的烧录或写入。
+
+### Windows 端准备
+
+1. USB Power 选择实际串口，监听 `WINDOWS_IP:8766`。允许来源示例为 `127.0.0.1,10.0.0.93`。请换成实际地址。如果客户端经 SSH 远程开发、容器或代理运行，确认 Windows 看到的实际源 IP。
+2. 启动 USB Power 服务，仅对所需客户端放行端口。Ubuntu 使用 Windows 的 IP，`127.0.0.1` 指向客户端自身。
+
+### 让 AI 安装 MCP、Skill 和项目说明
+
+在固件工程中打开 [AI 配置提示词](docs/clients/AI-setup.md)，只需替换 Windows IP。也可以按[完整安装清单](docs/clients/README.md)使用脚本或手动合并。默认无认证，提供密钥变量时才添加认证字段。
+
+| 客户端 | 本机 / 远程 MCP | 项目说明 | Skill 与规则 |
+| --- | --- | --- | --- |
+| Codex | [本机](docs/clients/codex/config.toml) / [局域网](docs/clients/codex/config.lan.toml) | [USB-POWER.md](docs/clients/codex/USB-POWER.md) | [Skill](docs/clients/codex/skills/usb-power/SKILL.md) |
+| Cursor | [本机](docs/clients/cursor/mcp.json) / [局域网](docs/clients/cursor/mcp.lan.json) | [USB-POWER.md](docs/clients/cursor/USB-POWER.md) | [Skill](docs/clients/cursor/skills/usb-power/SKILL.md) · [规则](docs/clients/cursor/rules/usb-power.mdc) |
+
+重载后只调用 `usb_status` 验证。`mock` 代表模拟设备，`serial` 代表串口模式。配置阶段不改变设备状态。
+
+**相关项目**　需要控制 BOOT、RESET 等板级 IO 时，可参考独立的 [FTDI GPIO MCP](https://github.com/jaeckzeng/ftdi-gpio-mcp)。
+
+## Windows 本机 Codex
+
+以下命令只添加 MCP，不安装项目 Skill。已按上表安装时无需重复执行。
 
 ~~~powershell
 codex mcp add usb-power --url http://127.0.0.1:8766/mcp

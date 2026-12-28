@@ -1,8 +1,7 @@
-import socket
 import threading
 import traceback
 import uvicorn
-from server import build
+from server import build, listeners
 
 from server import open_device
 from control import Controller
@@ -30,10 +29,7 @@ class Service(threading.Thread):
         hardware = None
         cfg = self.cfg
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                sock.bind((cfg["listen"], cfg["port"]))
+            with listeners(cfg) as sockets:
                 if self.cancel.is_set():
                     return
                 app, hardware = build(cfg, self.token)
@@ -42,7 +38,7 @@ class Service(threading.Thread):
                 self.http = uvicorn.Server(uvicorn.Config(app, proxy_headers=False, ws="none",
                     access_log=False, timeout_graceful_shutdown=4, log_level="warning"))
                 if not self.cancel.is_set():
-                    self.http.run(sockets=[sock])
+                    self.http.run(sockets=sockets)
                     if not self.http.started and not self.cancel.is_set():
                         self.error = "服务初始化失败，请检查日志"
         except (Exception, SystemExit) as exc:

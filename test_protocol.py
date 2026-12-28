@@ -20,7 +20,7 @@ class ProtocolTests(unittest.TestCase):
         ctrl.write("DMDP",1)
         self.assertEqual(ctrl.read()["levels"], {"POWER":0,"DATA":1})
         for cmd in ("A00103A4","A00101A2","A00104A5","A00205A6","A00305A8","FF","xx"):
-            with self.assertRaises(ValueError):
+            with self.assertRaises((ValueError,PermissionError)):
                 ctrl.command(cmd)
 
     def test_reply(self):

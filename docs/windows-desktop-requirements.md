@@ -1,7 +1,7 @@
 # USB Power MCP 产品与 Windows 桌面需求
 
-适用于 Windows 10/11 x64，优先验收 Windows 11。基线为 USB Power MCP v1.0.0。
-本项目沿用 FTDI GPIO MCP 的桌面交互，使用独立进程、USB 插头图案、串口协议和服务地址。
+适用于 Windows 10/11 x64，优先验收 Windows 11。基线为 USB Power MCP v1.1.0。
+本项目使用独立进程、USB 插头图案、串口协议和服务地址。
 
 ## 1. 启动入口与图标
 
@@ -59,26 +59,159 @@ EXE 图标组包含 16、20、24、32、40、48、64、128、256 像素。检查
 | 查询 | A0 01 05 A6 | A0 02 05 A7 | 当前状态 |
 
 校验长度、帧头、通道、操作码及校验和。带反馈设置必须核对期望状态，无反馈指令返回空状态。
-桌面和 MCP 的 HEX 写命令均受通道权限限制。
+桌面、MCP 和 REST 的 HEX 写命令均受通道权限限制。
 
-## 4. MCP 与配置
+## 4. 本机与局域网访问
 
-默认使用 Streamable HTTP，地址为 http://127.0.0.1:8766/mcp，避开 FTDI GPIO 的 8765。
-Codex 注册名称 usb-power。支持明确的监听 IPv4、端口、来源 CIDR 和 Bearer 令牌。
-默认仅允许本机。局域网要求至少 32 字符令牌，不允许全网段放行。桌面令牌不落盘。
-桌面设置、排除列表和日志位于 %LOCALAPPDATA%\USB-Power-MCP，命令行单独读取 config.json。
+### 4.1 监听地址与多 IP 白名单
 
-| 工具 | 输入 | 行为 |
+Windows 主机连接 USB 开关，Ubuntu 服务可通过 REST 直接调用，无需安装 Codex。本机 Codex 通过 MCP 操作同一个设备。两个入口共享端口、来源校验、令牌、通道写权限、串口和操作记录。
+
+| 设置 | 示例 | 规则 |
 | --- | --- | --- |
-| usb_status | 无 | 查询两路、别名、写权限和运行模式 |
-| power_switch | action | 仅 CH1，支持 query、on、off、toggle |
-| data_switch | action | 仅 CH2，同上 |
-| usb_write | channel、level | 按通道名或英文别名写 0 或 1，检查反馈 |
-| serial_command | hex_frame | 执行单帧命令并报告收发数据 |
+| 监听 IPv4 | `WINDOWS_IP` | 选择 Windows 本机网卡地址。默认 `127.0.0.1`，禁止 `0.0.0.0`、组播和 `255.255.255.255` |
+| 端口 | `8766` | 取值 1～65535 |
+| 允许来源 | `127.0.0.1,10.0.0.93,10.0.0.25` | 此例允许本机回环和两台远程主机。Ubuntu 地址填在此处 |
+| 允许写入 | `POWER`、`DATA` | 两路分别授权。只读通道仍可查询，禁止通过 HEX 绕过限制 |
+| 启用令牌认证 | 勾选或取消 | 对所有地址的 MCP 和 REST 请求一致生效 |
+
+- 支持多个独立 IPv4、多个 CIDR 或混合配置，例如 `127.0.0.1,10.0.0.93,192.168.6.0/24`。单 IP 等价于 `/32`。桌面输入支持中英文逗号、分号和空白分隔。
+- 按实际 TCP 对端地址匹配，任一条命中即可。不信任 `X-Forwarded-For`。空名单、非法条目、`0.0.0.0/0` 或多条合并后覆盖全部 IPv4 均拒绝启动。
+- 仅选择回环地址时不开放局域网。选择局域网地址且名单包含 `127.0.0.1` 时，同一端口额外绑定回环地址。任一绑定失败时释放全部监听，不能只启动部分入口。
+- 允许来源不会自动添加本机网卡 IP。本机使用 `127.0.0.1` 即可。如需从本机通过 `WINDOWS_IP` 访问，应另将该来源加入名单。
+- 修改设置前停止服务，完成后点击“保存并启动”。Windows 防火墙仅对需要的客户端放行对应 TCP 端口。HTTP 明文传输，限可信网络使用。
+
+### 4.2 桌面令牌生命周期
+
+**启用认证和保存令牌相互独立。** 令牌生成后长期复用，停用认证不会删除令牌，也不会在下次启动时自动换新。
+
+| 用户操作或状态 | 必须满足的行为 |
+| --- | --- |
+| 首次生成 | 生成随机令牌，立即加密保存并勾选认证。界面掩码显示，允许复制 |
+| 启用认证 | 白名单内的请求仍须携带 `Authorization: Bearer <令牌>`。令牌缺失或无法读取时禁止以认证模式启动 |
+| 关闭认证 | 按白名单和通道权限直接访问，无需认证头。桌面在局域网免令牌启动前列出允许来源并要求确认 |
+| 再次启用 | 复用之前保存的令牌，远程服务无需更新 |
+| 重新生成 | 已有令牌时要求确认。取消则保留原值。确认后旧令牌失效，所有客户端需同步新值 |
+| 停止、退出、重启或升级 | 保留认证开关和令牌，同一 Windows 用户可继续使用。应用冷启动仍需手动启动服务 |
+
+桌面数据目录为 `%LOCALAPPDATA%\USB-Power-MCP`。`settings.json` 保存认证开关和界面配置，`token.dpapi` 使用 Windows DPAPI 按当前用户加密。令牌明文不得写入配置、日志、仓库或发布包。不要依赖将密文复制到另一台机器来迁移令牌。
+
+### 4.3 无界面服务与旧配置兼容
+
+`server.py` 单独读取 `config.json`。以下示例使用模拟设备，可用于接入测试。真机需将 `mode` 改为 `serial`，核实 COM 口和写权限。
+
+~~~json
+{
+  "mode": "mock",
+  "com": "COM20",
+  "baudrate": 9600,
+  "listen": "WINDOWS_IP",
+  "port": 8766,
+  "allow": ["127.0.0.1/32", "10.0.0.93/32", "10.0.0.25/32"],
+  "token_enabled": true,
+  "outputs": ["POWER", "DATA"],
+  "aliases": {}
+}
+~~~
+
+- `token_enabled: true` 时从环境变量 `USB_POWER_MCP_TOKEN` 读取令牌，要求至少 32 个可打印、非空格 ASCII 字符。命令行服务不自动读取桌面密文。
+- `token_enabled: false` 时忽略令牌，仍校验白名单和通道权限。
+- 旧配置省略该字段时，局域网监听仍要求令牌。仅回环监听时，提供非空令牌即启用认证。
+
+### 4.4 MCP 工具与 Codex
+
+使用 Streamable HTTP。默认地址为 `http://127.0.0.1:8766/mcp`，示例局域网地址为 `http://WINDOWS_IP:8766/mcp`。
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `usb_status` | 无 | 返回两路状态、别名、写权限和运行模式 |
+| `power_switch` | `action` | CH1 电源，支持 `query`、`on`、`off`、`toggle` |
+| `data_switch` | `action` | CH2 数据，动作同上 |
+| `usb_write` | `channel`、`level` | 按通道原名或英文别名写 0 或 1，核对反馈 |
+| `serial_command` | `hex_frame` | 执行一帧 HEX 并报告收发数据 |
+
+本机 Codex 配置示例如下。启用认证时让 Codex 进程继承对应的环境变量。关闭认证时移除 `bearer_token_env_var` 一行。
+
+~~~toml
+[mcp_servers.usb-power]
+url = "http://127.0.0.1:8766/mcp"
+bearer_token_env_var = "USB_POWER_MCP_TOKEN"
+~~~
+
+### 4.5 REST API
+
+带请求体的操作使用 JSON。`GET /api/status` 现场读取两路，`GET /api/health` 反映最近通信状态，不主动发送串口指令。
+
+| 方法 | 路径 | 功能 |
+| --- | --- | --- |
+| GET | `/api/health` | 返回 `mode` 和 `ok` |
+| GET | `/api/status` | 返回 `mode`、`levels`、`aliases` 和可写通道 `outputs` |
+| POST | `/api/power/on` | 开启 USB 5V |
+| POST | `/api/power/off` | 关闭 USB 5V |
+| POST | `/api/power/toggle` | 翻转电源 |
+| POST | `/api/power/query` | 查询电源 |
+| POST | `/api/data/on` | 接通 D+ 和 D− |
+| POST | `/api/data/off` | 断开 D+ 和 D− |
+| POST | `/api/data/toggle` | 翻转数据通道 |
+| POST | `/api/data/query` | 查询数据通道 |
+| POST | `/api/power/cycle` | 断电后重新上电，可选 `{"delay_ms":3000}` |
+| POST | `/api/serial` | 发送单帧，例如 `{"hex_frame":"A0 02 05 A7"}` |
+
+电源循环由 Windows 服务执行。`delay_ms` 为 100～30000 的整数，默认 3000。确认断电后开始等待，再上电并核对反馈，不修改 DATA。整个操作独占设备，其他硬件读写排队。正常停止时应等待恢复供电操作结束。客户端超时应覆盖等待时间和串口通信时间。若超时或反馈异常，先查询实际状态，避免重复执行翻转或断电循环。
+
+单路成功响应示例，`state` 为 0 表示关，1 表示开。无反馈 HEX 指令返回 `state: null` 和空的 `rx`，不能当作已确认状态。
+
+~~~json
+{"mode":"serial","channel":"POWER","state":1,"tx":"A0 01 03 A4","rx":"A0 01 01 A2"}
+~~~
+
+| HTTP 状态码 | 含义 |
+| --- | --- |
+| 200 | 请求成功，结合返回字段判断是否收到设备反馈 |
+| 400 | JSON、参数、HEX 帧或校验和错误 |
+| 401 | 启用认证但令牌缺失、重复或不匹配 |
+| 403 | 来源 IP、Host、浏览器来源或通道写权限不符合要求 |
+| 404 / 405 | 路径不存在或请求方法不匹配 |
+| 503 | 设备通信异常、服务停止中或健康检查失败 |
+
+### 4.6 Ubuntu 服务调用示例
+
+将 `WINDOWS_IP` 替换为 Windows 实际地址，Ubuntu 为 `10.0.0.93`，并且已按第 4.1 节配置白名单。以下 Bash 示例先执行只读检查。认证开启时由服务环境提供令牌，关闭时不设置该变量。
+
+~~~bash
+base=http://WINDOWS_IP:8766
+auth=()
+if [[ -n "${USB_POWER_MCP_TOKEN:-}" ]]; then
+  auth=(-H "Authorization: Bearer $USB_POWER_MCP_TOKEN")
+fi
+curl -fsS "${auth[@]}" "$base/api/health"
+curl -fsS "${auth[@]}" "$base/api/status"
+curl -fsS "${auth[@]}" -H 'Content-Type: application/json' \
+  -d '{"hex_frame":"A0 02 05 A7"}' "$base/api/serial"
+~~~
+
+以下操作会改变设备状态，仅在确认负载允许后按需执行。第一条只断开数据，第二条只对电源断电 3 秒后恢复。
+
+~~~bash
+curl -fsS "${auth[@]}" -X POST "$base/api/data/off"
+curl -fsS "${auth[@]}" -H 'Content-Type: application/json' \
+  -d '{"delay_ms":3000}' "$base/api/power/cycle"
+~~~
+
+### 4.7 Ubuntu 嵌入式开发与 AI 客户端
+
+Ubuntu 运行 Codex 或 Cursor，通过 Windows 的 `usb-power` 服务控制开发板 5V 和 D+/D−。实际固件传输由能访问烧录器的主机完成。客户端只配置 USB Power。
+
+- [AI 配置提示词](clients/AI-setup.md)仅要求 Windows IP，密钥变量可选。自动识别当前工程和客户端，不要求 Ubuntu IP 或板卡资料。未提供密钥时省略认证字段。
+- [安装清单](clients/README.md)提供两种客户端的本机及局域网 MCP 模板、USB-POWER.md 项目记录、独立 Skill 和 Cursor 规则。Codex 配置位于 `.codex`，Skill 安装到 `.agents/skills/usb-power`。Cursor 使用 `.cursor`。
+- 安装程序应支持预览、备份及重复执行，保留其他服务和已有接线说明。同名服务冲突时停止，不静默改写。
+- 首次验收仅用 `usb_status`。写入前核实模式、目标和权限，完成后回读两路。超时停止后续动作，不自动重发。
 
 ## 5. 验收记录
 
-以下结果限于本地开发版。发布验收需另用完整解压的便携包复测。
+以下区分历史验证、v1.1.0 本地测试和待执行的跨机验收。发布前需使用目标版本便携包复测。
+
+### 5.1 桌面与硬件基线
 
 - [x] 读取 EXE 图标资源，核对全部 9 种尺寸。
 - [x] 隔离配置下冷启动，普通最小化、× 隐藏、托盘按钮隐藏、前台重复启动后，通过 EXE 唤回同一 PID 和窗口句柄。
@@ -91,21 +224,41 @@ Codex 注册名称 usb-power。支持明确的监听 IPv4、端口、来源 CIDR
 - [ ] 停止后重新绑定端口和串口、真机 DATA 写入和独立性测试。真实写入前确认负载可断开。
 - [ ] 在 GitHub 构建的便携版上完成上述回归检查。
 
+### 5.2 v1.1.0 远程访问验收
+
+- [x] 加密存储测试通过。重新读取结果与原令牌一致，密文中没有令牌明文，重新生成后值发生变化。
+- [x] 模拟请求覆盖多个单 IP、CIDR、混合分隔符和名单外来源。伪造转发头不能通过校验。
+- [x] 空白名单、非法地址、全网段及多个网段合并后的全网放行被拒绝。禁止未指定、组播及全局广播监听地址。
+- [x] 认证开启、关闭、重新开启时验证已授权和未授权请求。只读 DATA 拒绝 REST 和 HEX 写入，允许查询。
+- [x] 模拟设备执行电源循环。桌面 EXE 的 REST 写入可通过 MCP 读回，MCP 写入可通过 REST 读回。
+- [ ] 实际界面生成并复制令牌，重启及升级后使用同一令牌访问。关闭认证、重启后免令牌访问，重新勾选后原令牌仍可用。
+- [ ] 取消重新生成时旧令牌仍有效。确认重新生成后旧令牌返回 401，新令牌可访问。启用认证但无法解密时禁止启动。
+- [ ] 在 Windows 和至少两台白名单客户端同时访问，验证回环与局域网状态一致。名单外主机在能够到达服务时应返回 403。
+- [ ] 占用一个监听地址后启动，确认另一地址不残留监听且串口未被占用。释放后能重新启动。
+- [ ] Ubuntu 真机分别测试开关电源、数据和 3 秒电源循环，核对每次操作的反馈及另一通道状态。
+- [ ] 验证循环等待期间不会插入其他硬件操作，正常停止流程等待恢复上电完成。
+
+- [ ] 分别在 Ubuntu 的 Codex 和 Cursor 加载项目配置，验证无令牌和有令牌两种场景，确认环境变量生效且保留原有服务。
+- [ ] 用 AI 提示词在已有固件工程试配，验收只读调用、无明文令牌、无写入或烧录操作。另行核对实际数据路径及板级时序。
+
+### 5.3 本地回归命令
+
 本地回归前先退出已有窗口并确保 8766 可用。执行以下命令，桌面测试使用临时配置和模拟设备。
 
 ~~~powershell
+./runtime/python.exe -B docs/clients/test_templates.py
 ./runtime/python.exe -B test_protocol.py
 ./runtime/python.exe -B test_acl.py
+./runtime/python.exe -B -X utf8 test_access.py
 ./runtime/python.exe -B -X utf8 tools/test_desktop.py USB-Power-MCP.exe
 ~~~
 
 ## 6. Windows Release 打包与发布
 
-- 参照 FTDI GPIO MCP 的 Windows portable release 工作流。推送 main 或手动选择 build 仅生成 portable-<提交哈希> 构建产物。手动从 main 运行 preview 或 stable 才会发布。stable 版本号必须与 desktop.py 窗口标题一致，禁止覆盖已存在的标签。
+- 推送 main 或手动选择 build 仅生成 portable-<提交哈希> 构建产物。手动从 main 运行 preview 或 stable 才会发布。stable 版本号必须与 desktop.py 窗口标题一致，禁止覆盖已存在的标签。
 - 只使用 GitHub 托管的 Windows 环境构建发布包，重新下载并校验嵌入式 Python，安装依赖、编译 GUI 入口、嵌入图标。禁止上传本机 runtime、build、dist 或使用本机重新压缩的包。
 - 所有文件复制完成后，递归清理整个便携目录中的 .h 文件，忽略大小写，包括依赖、隐藏文件和文档。清理失败即终止。清理后执行导入、协议和访问控制测试。
 - 检查成品 ZIP 的全部条目，发现 .h 或 .H 即终止。解压到临时目录实际启动 EXE，检查窗口标题。通过后生成 SHA256SUMS.txt。
 - 发布任务仅使用同次构建的 usb-power-mcp-win64.zip 和 SHA256SUMS.txt。在 Linux 上复核 SHA-256 并独立检查 ZIP 内头文件，全部通过才创建 Release。
 - 发布后下载两个附件，核对哈希并完整解压，按第 5 节复测。不得重新打包。
 - 本地可运行 ./tools/test_portable_headers.ps1 验证清理逻辑和内存 ZIP 拦截，不生成发布包。
-

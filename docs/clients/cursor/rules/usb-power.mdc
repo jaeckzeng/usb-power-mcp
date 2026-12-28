@@ -1,0 +1,6 @@
+---
+description: 使用 USB Power MCP 查询或控制开发板 USB 5V 供电、D+/D− 连接及断电循环时应用
+alwaysApply: false
+---
+
+先读 `.cursor/skills/usb-power/SKILL.md` 和 `.cursor/USB-POWER.md`。用 `usb_status` 检查模式、别名、写权限及两路状态。配置验证只读。仅写用户指定的通道，写后回读，异常时暂停。

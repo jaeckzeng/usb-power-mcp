@@ -9,11 +9,15 @@ EN = {
     "设备管理": "Actions", "允许写入": "Writable",
     "HTTP 监听与访问权限": "HTTP and access control", "监听 IPv4": "Listen IPv4",
     "端口": "Port", "允许来源": "Allow from",
-    "多个网段用逗号分隔，例如 192.168.1.0/24, 10.0.0.8/32":
-        "Separate networks with commas, e.g. 192.168.1.0/24, 10.0.0.8/32",
+    "多个 IP 或 CIDR 用逗号分隔。加入 127.0.0.1 可同时本机访问。":
+        "Comma-separated IPs/CIDRs. Add 127.0.0.1 for local access.",
+    "启用令牌认证":"Require token",
+    "无法读取已保存的令牌，请检查 Windows 用户或重新生成。":"Cannot load token. Check Windows account or regenerate.",
+    "重新生成将使旧令牌失效，继续？":"Replace the existing token? Clients will need the new token.",
+    "未启用令牌，以下来源可直接控制设备。确认启动？":"No token required. These sources can control your device. Start?",
+    "请先生成令牌。":"Generate a token first.",
     "生成": "Generate", "访问令牌": "Access token", "复制": "Copy",
-    "局域网需令牌。仅在可信网络使用 HTTP，退出程序后令牌清除。":
-        "LAN requires a token. Use HTTP only on trusted networks. Tokens clear on exit.",
+    "令牌加密保存，关闭认证不删除。HTTP 仅限可信网络。":"Token retained when disabled. Use HTTP on trusted networks only.",
     "服务状态": "Service status", "已停止": "Stopped", "MCP 地址": "MCP URL",
     "复制地址": "Copy URL", "保存并启动": "Save and start", "最小化到托盘": "Hide to tray",
     "退出": "Exit", "USB 开关": "USB switches", "通道": "Channel",
@@ -26,8 +30,6 @@ EN = {
     "勾选要解除排除的序列号，确定后立即生效。": "Select serial numbers to restore, then click OK.",
     "设备检测": "Device probe", "正在启动…": "Starting…", "正在停止…": "Stopping…",
     "请选择具体的监听地址和来源网段": "Specify a listen address and allowed source networks.",
-    "请点击生成令牌，局域网至少需要 32 个非空格 ASCII 字符":
-        "Click Generate. LAN access requires at least 32 printable ASCII characters without spaces.",
     "输出": "Out", "输入": "In", "0  关": "0  Off", "1  开": "1  On",
     "读取失败，请检查设备": "Read failed. Check the device.",
     "模拟状态": "Simulated states", "通道采样": "Switch states", "每 300 ms 刷新": "Refresh every 300 ms",

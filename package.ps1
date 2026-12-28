@@ -34,6 +34,8 @@ try {
     ./python.exe -B -X utf8 -c "import wx, wx.adv, serial, service, server"
     ./python.exe -B -X utf8 test_protocol.py
     ./python.exe -B -X utf8 test_acl.py
+    ./python.exe -B -X utf8 test_access.py
+    ./python.exe -B -X utf8 ../docs/clients/test_templates.py
 } finally { Pop-Location }
 Compress-Archive -Path $app -DestinationPath dist/usb-power-mcp-win64.zip -Force
 

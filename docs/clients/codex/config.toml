@@ -1,0 +1,7 @@
+developer_instructions = "For USB Power tasks, read .agents/skills/usb-power/SKILL.md and .codex/USB-POWER.md first. Use usb_status before and after changes."
+
+[mcp_servers.usb-power]
+url = "http://127.0.0.1:8766/mcp"
+startup_timeout_sec = 10
+tool_timeout_sec = 45
+enabled_tools = ["usb_status", "power_switch", "data_switch", "usb_write", "serial_command"]

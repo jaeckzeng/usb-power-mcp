@@ -1,7 +1,7 @@
 import re
 from threading import Lock, Event, Thread
 from queue import SimpleQueue, Empty
-from time import strftime
+from time import strftime, sleep
 
 PINS = ("POWER", "DATA")
 def validate_aliases(values):
@@ -46,14 +46,15 @@ class Controller:
             line = f"{strftime('%H:%M:%S')}   {source}   {text}"
             self.history = (line,) + self.history[:99]
 
-    def exchange(self, channel, op, source):
+    def exchange(self, channel, op, source, restoring=False):
         bit = 1 << (channel - 1)
+        if op != 5 and PINS[channel-1] not in self.outputs:
+            raise PermissionError("Read-only channel")
         tx = frame(channel, op)
         try:
-            if self.done.is_set():
+            if self.done.is_set() and not restoring:
                 raise RuntimeError("Controller stopped")
-            if op != 5 and PINS[channel-1] not in self.outputs:
-                raise ValueError("Read-only channel")
+
             if self.device:
                 self.device.reset_input_buffer()
                 if self.device.write(tx) != 4:
@@ -105,6 +106,15 @@ class Controller:
             raise ValueError("Invalid channel or action")
         with self.lock:
             return self.exchange(PINS.index(pin)+1,level+2,source)
+
+    def cycle(self, delay_ms):
+        if type(delay_ms) is not int or not 100 <= delay_ms <= 30000:
+            raise ValueError("delay_ms must be 100..30000")
+        # Serialize the whole cycle, including restoration during graceful shutdown.
+        with self.lock:
+            self.exchange(1,2,"REST")
+            sleep(delay_ms / 1000)
+            return self.exchange(1,3,"REST", restoring=True)
 
     def poll(self):
         while not self.done.is_set():

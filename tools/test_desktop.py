@@ -1,5 +1,6 @@
 """Integration test for a fresh isolated USB Power mock desktop on Windows."""
 import asyncio
+import httpx
 import subprocess
 import sys
 import os
@@ -14,7 +15,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 exe = Path(sys.argv[1]).resolve()
-title = "USB Power MCP v1.0.0"
+title = "USB Power MCP v1.1.0"
 if gui.FindWindow(None,title):
     raise RuntimeError("Exit the existing desktop before testing")
 profile = tempfile.TemporaryDirectory()
@@ -58,6 +59,11 @@ async def check():
                 assert data["mode"] == "mock"
                 return data["levels"]["POWER"]
             assert await status() == 0
+            async with httpx.AsyncClient(base_url="http://127.0.0.1:8766",trust_env=False) as rest:
+                assert (await rest.post("/api/power/on")).json()["state"] == 1
+                assert await status() == 1
+                await c.call_tool("power_switch",{"action":"off"})
+                assert (await rest.get("/api/status")).json()["levels"]["POWER"] == 0
             await c.call_tool("power_switch",{"action":"on"})
             for action in ("close","tray"):
                 if action=="close":

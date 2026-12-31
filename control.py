@@ -1,7 +1,7 @@
 import re
 from threading import Lock, Event, Thread
 from queue import SimpleQueue, Empty
-from time import strftime, sleep
+from time import strftime, sleep, monotonic
 
 PINS = ("POWER", "DATA")
 def validate_aliases(values):
@@ -25,12 +25,15 @@ def validate_aliases(values):
 
 
 class Controller:
-    def __init__(self, mode, outputs, device=None, aliases=None):
+    def __init__(self, mode, outputs, device=None, aliases=None, reopen=None):
         self.aliases = validate_aliases({} if aliases is None else aliases)
         self.names = {pin:pin for pin in PINS}
         self.names.update({name.upper():pin for pin,name in self.aliases.items()})
         self.device, self.mode = device, mode
         self.outputs = list(outputs)
+        self.reopen = reopen
+        self.reconnecting = False
+        self.retry_at = 0
         self.latch = 0
         self.lock = Lock()
         self.raw = None
@@ -50,6 +53,8 @@ class Controller:
         bit = 1 << (channel - 1)
         if op != 5 and PINS[channel-1] not in self.outputs:
             raise PermissionError("Read-only channel")
+        if self.reconnecting and (self.device is None or op != 5):
+            raise IOError(self.error or "Reconnecting")
         tx = frame(channel, op)
         try:
             if self.done.is_set() and not restoring:
@@ -74,19 +79,54 @@ class Controller:
                 if op in (2,3) and state != op-2:
                     raise IOError("Unexpected switch state")
             self.raw = None if state is None or self.raw is None else (self.raw & ~bit) | (state * bit)
-            self.error = ""
+            if not self.reconnecting:
+                self.error = ""
             sent, reply = tx.hex(" ").upper(), rx.hex(" ").upper()
             self.note(source, f"{PINS[channel-1]}   {sent} → {reply or '—'}")
             return dict(mode=self.mode, channel=PINS[channel-1], state=state, tx=sent, rx=reply)
         except Exception as exc:
             self.error, self.raw = str(exc), None
-            self.note(source, f"{tx.hex(' ')}   {exc}")
+            if self.reopen and not self.done.is_set():
+                if not self.reconnecting:
+                    self.note(source or "USB", f"{tx.hex(' ')}   {exc}")
+                self.disconnect()
+            else:
+                self.note(source, f"{tx.hex(' ')}   {exc}")
             raise
+
+    def disconnect(self):
+        # Called under lock. Never replay a command whose reply was lost.
+        self.reconnecting = True
+        while True:
+            try:
+                self.commands.get_nowait()
+            except Empty:
+                break
+        device, self.device = self.device, None
+        if device is not None:
+            try:
+                device.close()
+            except Exception as exc:
+                self.note("USB", f"close: {exc}")
+        self.retry_at = monotonic() + 1
 
     def read(self, source="MCP 读"):
         with self.lock:
+            if self.reconnecting:
+                if self.done.is_set() or monotonic() < self.retry_at:
+                    raise IOError(self.error)
+                try:
+                    self.device = self.reopen()
+                except Exception as exc:
+                    self.retry_at = monotonic() + 1
+                    self.error = str(exc)
+                    raise IOError(self.error) from exc
             levels = {name:self.exchange(i, 5, source)["state"] for i,name in enumerate(PINS,1)}
             self.raw = levels["POWER"] | (levels["DATA"] << 1)
+            if self.reconnecting:
+                self.reconnecting = False
+                self.error = ""
+                self.note("USB", "重连成功")
             return dict(mode=self.mode, aliases=self.aliases, outputs=self.outputs, levels=levels)
 
     def command(self, hex_frame, source="MCP HEX"):

@@ -184,7 +184,8 @@ def build(cfg, token):
 
     if mode == "serial":
         device = open_device(cfg)
-    controller = Controller(mode, outputs, device, aliases)
+    controller = Controller(mode, outputs, device, aliases,
+                            reopen=(lambda: open_device(cfg)) if mode == "serial" else None)
     return app, controller
 
 
@@ -194,6 +195,8 @@ if __name__ == "__main__":
     try:
         print("Mode:", config["mode"], "Outputs:", config["outputs"], flush=True)
         with listeners(config) as sockets:
+            if hardware.reopen:
+                hardware.monitor.start()
             uvicorn.Server(uvicorn.Config(application,proxy_headers=False,ws="none",
                                           access_log=False)).run(sockets=sockets)
     finally:

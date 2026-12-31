@@ -192,7 +192,7 @@ class Frame(wx.Frame):
         row("",self.startbtn,self.stopbtn,btn("最小化到托盘",self.hide),btn("退出",self.quit),bottom=0)
         outer.Add(wx.StaticLine(p,style=wx.LI_VERTICAL),0,wx.EXPAND|wx.TOP|wx.BOTTOM,self.FromDIP(18))
         box = wx.BoxSizer(wx.VERTICAL)
-        outer.Add(box,0,wx.EXPAND|wx.ALL,self.FromDIP(18))
+        outer.Add(box,1,wx.EXPAND|wx.ALL,self.FromDIP(18))
         section("USB 开关")
         grid = wx.FlexGridSizer(cols=7,vgap=self.FromDIP(6),hgap=self.FromDIP(9))
         for title in ("通道","英文别名（可选）","方向","状态","关闭","打开","翻转"):
@@ -231,6 +231,10 @@ class Frame(wx.Frame):
                                  7 * self.history.GetCharHeight() + self.FromDIP(30)))
         self.history_rows = ()
         box.Add(self.history, 1, wx.EXPAND)
+        self.details = wx.TextCtrl(p, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_CHARWRAP)
+        self.details.SetMinSize(self.FromDIP((150, 82)))
+        row("", self.details, btn("复制详情", lambda e:self.copy(self.details.Value)), bottom=0)
+        self.history.Bind(wx.EVT_LISTBOX, lambda e:self.show_details())
         self.fields = [self.baud,self.device,refresh,self.probe_btn,self.exclude_btn,self.manage_btn,*self.pins,*self.alias_fields.values(),self.host,self.port,self.allow,self.auth,self.token,generate,self.startbtn]
         self.panel = p
         self.labels = [(c, c.Label) for c in p.Children
@@ -318,6 +322,7 @@ class Frame(wx.Frame):
         self.update_panel(self.worker.controller if active else None)
         for i, line in enumerate(self.history_rows):
             self.history.SetString(i, self.detail(line))
+        self.show_details()
 
     def device_text(self, label):
         if not self.english:
@@ -498,6 +503,11 @@ class Frame(wx.Frame):
         if w and self.running and not w.cancel.is_set() and pin in w.cfg["outputs"]:
             w.controller.commands.put((pin,level))
 
+    def show_details(self):
+        index = self.history.GetSelection()
+        if self.history_rows:
+            self.details.ChangeValue(self.detail(self.history_rows[max(0, index)]))
+
     def update_history(self, rows):
         previous = self.history_rows
         if rows is previous:
@@ -515,11 +525,12 @@ class Frame(wx.Frame):
             if rows:
                 self.history.SetFirstItem(min(top + shift, len(rows)-1) if top else 0)
             self.history_rows = rows
+            self.show_details()
         finally:
             self.history.Thaw()
 
     def update_panel(self,ctrl):
-        self.send_btn.Enable(bool(ctrl))
+        self.send_btn.Enable(bool(ctrl and not ctrl.reconnecting))
         raw = ctrl.raw if ctrl else None
         for i,(pin,(direction,label,buttons)) in enumerate(self.lights.items()):
             out = bool(ctrl and pin in ctrl.outputs)
@@ -532,6 +543,8 @@ class Frame(wx.Frame):
         msg = "未连接"
         if ctrl:
             msg = "读取失败，请检查设备" if ctrl.error else self.tr("模拟状态" if ctrl.mode=="mock" else "通道采样") + "   ·   " + self.tr("每 300 ms 刷新")
+            if ctrl.reconnecting:
+                msg = self.tr("串口异常，正在自动重连…")
             self.update_history(ctrl.history)
         self.health.SetLabel(self.tr(msg))
         self.health.SetToolTip(self.detail(ctrl.error) if ctrl and ctrl.error else "")

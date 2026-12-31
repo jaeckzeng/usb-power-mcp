@@ -2,6 +2,7 @@
 import re
 
 EN = {
+    "复制详情": "Copy details", "串口异常，正在自动重连…": "Serial error, reconnecting…",
     "发送":"Send", "翻转":"Toggle",
     "打开设置": "Open settings", "停止服务": "Stop service", "退出程序": "Exit",
     "设备与通道": "Device and switches", "刷新": "Refresh", "串口 / 设备": "Port / device",
@@ -47,6 +48,7 @@ EN = {
 
 # These fragments also occur inside diagnostics and timestamped activity lines.
 DETAILS = {
+    "重连成功": "Reconnected",
     "MCP 读": "MCP read", "MCP 写": "MCP write", "本机": "Local",
     "读取全部": "Read all", "读取失败": "Read failed", "写入成功": "Write OK", "写入失败": "Write failed",
     "别名须以英文字母开头，仅允许英文字母、数字、下划线，最多 32 个字符":

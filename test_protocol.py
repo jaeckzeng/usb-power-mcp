@@ -23,6 +23,40 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises((ValueError,PermissionError)):
                 ctrl.command(cmd)
 
+    def test_reconnect_queries_both_channels_without_replaying_toggle(self):
+        old, partial, new = Mock(), Mock(), Mock()
+        for port in (old, partial, new):
+            port.write.return_value = 4
+        old.read.side_effect = IOError("GetOverlappedResult failed (WinError 31)")
+        partial.read.side_effect = [frame(1, 1), b""]
+        new.read.side_effect = [frame(1, 1), frame(2, 0)]
+        reopen = Mock(side_effect=[ValueError("missing"), partial, new])
+        ctrl = Controller("serial", PINS, old, reopen=reopen)
+        ctrl.commands.put(("POWER", 2))
+        with self.assertRaises(IOError):
+            ctrl.write("POWER", 2)
+        old.close.assert_called_once()
+        self.assertTrue(ctrl.commands.empty())
+        with self.assertRaises(IOError):
+            ctrl.write("POWER", 2)
+        reopen.assert_not_called()
+        for _ in range(2):
+            ctrl.retry_at = 0
+            with self.assertRaises(IOError):
+                ctrl.read(None)
+            self.assertTrue(ctrl.reconnecting)
+            self.assertIsNone(ctrl.raw)
+        partial.close.assert_called_once()
+        ctrl.retry_at = 0
+        self.assertEqual(ctrl.read(None)["levels"], {"POWER": 1, "DATA": 0})
+        self.assertFalse(ctrl.reconnecting)
+        self.assertFalse(ctrl.error)
+        self.assertIn("WinError 31", ctrl.history[-1])
+        self.assertEqual([c.args[0] for c in new.write.call_args_list],
+                         [frame(1, 5), frame(2, 5)])
+        ctrl.close()
+        new.close.assert_called_once()
+
     def test_reply(self):
         dev = Mock()
         dev.write.return_value = 4

@@ -1,4 +1,5 @@
 import re
+from devices import DeviceMissing
 from threading import Lock, Event, Thread
 from queue import SimpleQueue, Empty
 from time import strftime, sleep, monotonic
@@ -34,6 +35,8 @@ class Controller:
         self.reopen = reopen
         self.reconnecting = False
         self.retry_at = 0
+        self.on_missing = None
+        self.missing = False
         self.latch = 0
         self.lock = Lock()
         self.raw = None
@@ -46,7 +49,8 @@ class Controller:
     def note(self, source, text):
         if source:
             # Publish a complete snapshot without making the UI wait on USB I/O.
-            line = f"{strftime('%H:%M:%S')}   {source}   {text}"
+            prefix = "" if source in ("本机", "本机 HEX") else source + " "
+            line = f"{strftime('%H:%M:%S')} {prefix}{text}"
             self.history = (line,) + self.history[:99]
 
     def exchange(self, channel, op, source, restoring=False):
@@ -82,13 +86,14 @@ class Controller:
             if not self.reconnecting:
                 self.error = ""
             sent, reply = tx.hex(" ").upper(), rx.hex(" ").upper()
-            self.note(source, f"{PINS[channel-1]}   {sent} → {reply or '—'}")
+            status = ("关", "开")[state] if state is not None else "未确认"
+            self.note(source, f"{PINS[channel-1]} {status} {tx.hex().upper()}→{rx.hex().upper() or '—'}")
             return dict(mode=self.mode, channel=PINS[channel-1], state=state, tx=sent, rx=reply)
         except Exception as exc:
             self.error, self.raw = str(exc), None
             if self.reopen and not self.done.is_set():
                 if not self.reconnecting:
-                    self.note(source or "USB", f"{tx.hex(' ')}   {exc}")
+                    self.note(source or "USB", f"{PINS[channel-1]} 失败 {tx.hex().upper()} {exc}")
                 self.disconnect()
             else:
                 self.note(source, f"{tx.hex(' ')}   {exc}")
@@ -96,6 +101,7 @@ class Controller:
 
     def disconnect(self):
         # Called under lock. Never replay a command whose reply was lost.
+        retry_delay = 1 if self.reconnecting else 0
         self.reconnecting = True
         while True:
             try:
@@ -108,7 +114,7 @@ class Controller:
                 device.close()
             except Exception as exc:
                 self.note("USB", f"close: {exc}")
-        self.retry_at = monotonic() + 1
+        self.retry_at = monotonic() + retry_delay
 
     def read(self, source="MCP 读"):
         with self.lock:
@@ -120,12 +126,19 @@ class Controller:
                 except Exception as exc:
                     self.retry_at = monotonic() + 1
                     self.error = str(exc)
+                    if isinstance(exc, DeviceMissing) and not self.missing:
+                        self.missing = True
+                        if self.on_missing:
+                            self.on_missing()
+                    elif not self.missing and self.history and not self.history[0].endswith(self.error):
+                        self.note("USB", f"重连失败 {exc}")
                     raise IOError(self.error) from exc
             levels = {name:self.exchange(i, 5, source)["state"] for i,name in enumerate(PINS,1)}
             self.raw = levels["POWER"] | (levels["DATA"] << 1)
             if self.reconnecting:
                 self.reconnecting = False
                 self.error = ""
+                self.missing = False
                 self.note("USB", "重连成功")
             return dict(mode=self.mode, aliases=self.aliases, outputs=self.outputs, levels=levels)
 

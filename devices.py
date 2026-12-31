@@ -30,8 +30,12 @@ def check_allowed(serial):
 def identity(port):
     return port.serial_number or port.device
 
+class DeviceMissing(ValueError):
+    """The selected COM port no longer identifies the selected CH340."""
+
+
 def check_device(ports, com, serial):
     matches = [p for p in ports if p.device == com and (p.vid,p.pid) == (0x1A86,0x7523)]
     if len(matches) != 1 or (serial and identity(matches[0]) != serial):
-        raise ValueError("CH340 device missing or changed")
+        raise DeviceMissing("CH340 device missing or changed")
     check_allowed(identity(matches[0]))

@@ -4,6 +4,47 @@ from control import Controller, PINS, frame
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_activity(self):
+        ctrl = Controller("mock", PINS)
+        ctrl.write("POWER", 2, "本机")
+        self.assertEqual(ctrl.history[0][9:], "POWER 开 A00104A5→A00101A2")
+        ctrl.write("POWER", 2, "本机")
+        self.assertEqual(ctrl.history[0][9:], "POWER 关 A00104A5→A00100A1")
+        ctrl.command("A00201A3", "本机 HEX")
+        self.assertIn("DATA 未确认", ctrl.history[0])
+
+    def test_unplug_policy(self):
+        from service import Service
+        from devices import DeviceMissing
+        for enabled in (True, False):
+            worker = Service(dict(com="COM20", auto_reconnect=enabled), "")
+            worker.http = Mock(should_exit=False)
+            old, new = Mock(), Mock()
+            old.read.side_effect = IOError("unplugged")
+            old.write.return_value = new.write.return_value = 4
+            new.read.side_effect = [frame(1, 1), frame(2, 0)]
+            reopen = Mock(side_effect=[DeviceMissing("gone"), DeviceMissing("gone"), new])
+            ctrl = worker.controller = Controller("serial", PINS, old, reopen=reopen)
+            ctrl.on_missing = worker.device_missing
+            for _ in range(3):
+                ctrl.retry_at = 0
+                with self.assertRaises(IOError):
+                    ctrl.read(None)
+            self.assertEqual(worker.http.should_exit, not enabled)
+            self.assertEqual(worker.cancel.is_set(), not enabled)
+            self.assertEqual(sum("COM20 设备已断开" in line for line in ctrl.history), 1)
+            ctrl.retry_at = 0
+            if enabled:
+                ctrl.read(None)
+                self.assertFalse(ctrl.missing)
+                self.assertEqual(ctrl.raw, 1)
+                self.assertIn("重连成功", ctrl.history[0])
+            else:
+                with self.assertRaises(IOError):
+                    ctrl.read(None)
+                self.assertEqual(reopen.call_count, 1)
+            ctrl.close()
+
     def test_commands(self):
         for ch, name in enumerate(PINS, 1):
             ctrl = Controller("mock", PINS)

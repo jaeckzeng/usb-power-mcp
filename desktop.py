@@ -1,7 +1,7 @@
 import os, sys, json, secrets, socket, ipaddress, traceback
 from pathlib import Path
 
-TITLE = "USB Power MCP v1.1.0"
+TITLE = "USB Power MCP v1.1.1-preview"
 restore_event = None
 
 if sys.platform == "win32":
@@ -141,7 +141,9 @@ class Frame(wx.Frame):
         pin_row.Add(pin_grid, 1, wx.EXPAND | wx.RIGHT, self.FromDIP(5))
         box.Add(pin_row, 0, wx.EXPAND | wx.BOTTOM, self.FromDIP(9))
         self.baud = wx.SpinCtrl(p,min=300,max=1000000,initial=cfg.get("baudrate",9600))
-        row("Baud · 8N1", self.baud)
+        self.reconnect = wx.CheckBox(p, label="COM 拔出后自动重连")
+        self.reconnect.SetValue(cfg.get("auto_reconnect", True))
+        row("Baud · 8N1", self.baud, self.reconnect)
         box.Add(wx.StaticText(p,label="CH1 POWER · USB 5V      CH2 DATA · D+ / D−"),0,wx.BOTTOM,12)
         box.AddStretchSpacer()
         section("HTTP 监听与访问权限")
@@ -235,7 +237,7 @@ class Frame(wx.Frame):
         self.details.SetMinSize(self.FromDIP((150, 82)))
         row("", self.details, btn("复制详情", lambda e:self.copy(self.details.Value)), bottom=0)
         self.history.Bind(wx.EVT_LISTBOX, lambda e:self.show_details())
-        self.fields = [self.baud,self.device,refresh,self.probe_btn,self.exclude_btn,self.manage_btn,*self.pins,*self.alias_fields.values(),self.host,self.port,self.allow,self.auth,self.token,generate,self.startbtn]
+        self.fields = [self.reconnect,self.baud,self.device,refresh,self.probe_btn,self.exclude_btn,self.manage_btn,*self.pins,*self.alias_fields.values(),self.host,self.port,self.allow,self.auth,self.token,generate,self.startbtn]
         self.panel = p
         self.labels = [(c, c.Label) for c in p.Children
                        if isinstance(c, (wx.StaticText, wx.Button, wx.CheckBox)) and c != self.status and c.Label in EN]
@@ -338,6 +340,7 @@ class Frame(wx.Frame):
             label += "   ·   " + self.device.GetStringSelection()
         if "port" in values:
             label = values["port"] + "   ·   " + label
+        self.status.SetForegroundColour("#B34214" if key.startswith(("设备已断开", "串口异常")) else wx.NullColour)
         self.status.SetLabel(label)
         self.tray.SetIcon(self.icons[int(key == "运行中")], TITLE + " · " + label)
 
@@ -365,6 +368,7 @@ class Frame(wx.Frame):
             for pin, field in self.alias_fields.items():
                 field.ChangeValue(self.profiles.get(profile, {}).get(pin, ""))
         enabled = not self.worker and not self.probing and self.device.GetSelection() > 0
+        self.reconnect.Enable(enabled)
         self.probe_btn.Enable(enabled)
         self.exclude_btn.Enable(enabled)
         if event:
@@ -478,7 +482,7 @@ class Frame(wx.Frame):
                     return
             aliases = validate_aliases(self.alias_values())
             pins = [x.Label for x in self.pins if x.Value]
-            cfg = dict(com=com,serial=sn,baudrate=self.baud.Value,mode="serial" if sn else "mock",outputs=pins, aliases=aliases,
+            cfg = dict(com=com,serial=sn,auto_reconnect=self.reconnect.Value,baudrate=self.baud.Value,mode="serial" if sn else "mock",outputs=pins, aliases=aliases,
                        listen=str(host),port=self.port.Value,allow=nets,token_enabled=self.auth.Value)
             if sn:
                 msg = f"Start USB Power on {com}? Writable: {pins}" if self.english else f"确认 {com} 为 USB 开关设备？允许写入 {pins}"
@@ -556,12 +560,17 @@ class Frame(wx.Frame):
         if not w: return
         if not w.is_alive():
             self.worker = None
+            self.running = False
+            if w.controller:
+                self.update_history(w.controller.history)
             self.update_panel(None)
             self.url.Value = ""
             self.set_status("已停止")
             self.stopbtn.Disable()
             for x in self.fields: x.Enable()
             self.select()
+            if w.unplugged_stop:
+                self.set_status("设备已断开，服务已自动停止", port=w.cfg["com"])
             if w.error:
                 self.restore()
                 self.alert(w.error)
@@ -579,7 +588,11 @@ class Frame(wx.Frame):
                 self.alert(self.tr("服务已启动，保存配置失败 ")+str(exc))
 
         if self.worker and self.running and not w.cancel.is_set():
-            self.update_panel(w.controller)
+            ctrl = w.controller
+            key = ("设备已断开，等待重连" if ctrl.missing else "串口异常，正在恢复") if ctrl.reconnecting else "运行中"
+            if self.status_text[0] != key:
+                self.set_status(key, **({} if key == "运行中" else {"port": w.cfg["com"]}))
+            self.update_panel(ctrl)
 
     def stop(self,event=None):
         if self.worker:

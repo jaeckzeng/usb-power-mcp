@@ -19,6 +19,19 @@ class Service(threading.Thread):
         self.http = self.controller = None
         self.error = ""
         self.cancel = threading.Event()
+        self.unplugged_stop = False
+
+    def device_missing(self):
+        if self.cancel.is_set():
+            return
+        com = self.cfg["com"]
+        if self.cfg.get("auto_reconnect", True):
+            self.controller.note(com, "设备已断开，等待重连")
+        else:
+            self.unplugged_stop = True
+            self.controller.note(com, "设备已断开，正在停止服务")
+            self.controller.done.set()
+            self.stop()
 
     def stop(self):
         self.cancel.set()
@@ -34,6 +47,7 @@ class Service(threading.Thread):
                     return
                 app, hardware = build(cfg, self.token)
                 self.controller = hardware
+                hardware.on_missing = self.device_missing
                 hardware.monitor.start()
                 self.http = uvicorn.Server(uvicorn.Config(app, proxy_headers=False, ws="none",
                     access_log=False, timeout_graceful_shutdown=4, log_level="warning"))
@@ -48,5 +62,7 @@ class Service(threading.Thread):
             if hardware:
                 try:
                     hardware.close()
+                    if self.unplugged_stop:
+                        hardware.note(cfg["com"], "服务已自动停止")
                 except Exception as exc:
                     self.error = "释放设备失败，请检查硬件 " + str(exc)

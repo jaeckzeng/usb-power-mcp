@@ -2,6 +2,10 @@
 import re
 
 EN = {
+    "COM 拔出后自动重连": "Reconnect on COM removal",
+    "设备已断开，等待重连": "Disconnected, waiting to reconnect",
+    "设备已断开，服务已自动停止": "Disconnected, service stopped automatically",
+    "串口异常，正在恢复": "Serial error, recovering",
     "复制详情": "Copy details", "串口异常，正在自动重连…": "Serial error, reconnecting…",
     "发送":"Send", "翻转":"Toggle",
     "打开设置": "Open settings", "停止服务": "Stop service", "退出程序": "Exit",
@@ -48,6 +52,11 @@ EN = {
 
 # These fragments also occur inside diagnostics and timestamped activity lines.
 DETAILS = {
+    "设备已断开，等待重连": "Disconnected, waiting to reconnect",
+    "设备已断开，正在停止服务": "Disconnected, stopping service",
+    "服务已自动停止": "Service stopped automatically",
+    "重连失败": "Reconnect failed", " 未确认 ": " Unconfirmed ",
+    " 开 ": " On ", " 关 ": " Off ", " 失败 ": " Failed ",
     "重连成功": "Reconnected",
     "MCP 读": "MCP read", "MCP 写": "MCP write", "本机": "Local",
     "读取全部": "Read all", "读取失败": "Read failed", "写入成功": "Write OK", "写入失败": "Write failed",

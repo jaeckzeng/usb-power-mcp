@@ -32,6 +32,7 @@ Remove-PortableHeaders -StagingRoot (Resolve-Path -LiteralPath $app).Path
 Push-Location $rt
 try {
     ./python.exe -B -X utf8 -c "import wx, wx.adv, serial, service, server"
+    ./python.exe -B -X utf8 ../../../tools/test_activity.py
     ./python.exe -B -X utf8 test_protocol.py
     ./python.exe -B -X utf8 test_acl.py
     ./python.exe -B -X utf8 test_access.py

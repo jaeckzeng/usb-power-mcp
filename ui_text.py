@@ -55,8 +55,7 @@ DETAILS = {
     "设备已断开，等待重连": "Disconnected, waiting to reconnect",
     "设备已断开，正在停止服务": "Disconnected, stopping service",
     "服务已自动停止": "Service stopped automatically",
-    "重连失败": "Reconnect failed", " 未确认 ": " Unconfirmed ",
-    " 开 ": " On ", " 关 ": " Off ", " 失败 ": " Failed ",
+    "重连失败": "Reconnect failed",
     "重连成功": "Reconnected",
     "MCP 读": "MCP read", "MCP 写": "MCP write", "本机": "Local",
     "读取全部": "Read all", "读取失败": "Read failed", "写入成功": "Write OK", "写入失败": "Write failed",
@@ -74,4 +73,7 @@ _PATTERN = re.compile("|".join(map(re.escape, DETAILS)))
 
 
 def diagnostic(text):
+    state = {"未确认": "Unconfirmed", "开": "On", "关": "Off", "失败": "Failed"}.get(str(text))
+    if state:
+        return state
     return _PATTERN.sub(lambda match: DETAILS[match.group()], str(text))

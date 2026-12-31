@@ -46,11 +46,11 @@ class Controller:
         self.done = Event()
         self.monitor = Thread(target=self.poll,daemon=True)
 
-    def note(self, source, text):
+    def note(self, source, *fields):
         if source:
             # Publish a complete snapshot without making the UI wait on USB I/O.
-            prefix = "" if source in ("本机", "本机 HEX") else source + " "
-            line = f"{strftime('%H:%M:%S')} {prefix}{text}"
+            origin = source.split()[0]
+            line = (strftime("%H:%M:%S"), origin, *fields)
             self.history = (line,) + self.history[:99]
 
     def exchange(self, channel, op, source, restoring=False):
@@ -87,16 +87,15 @@ class Controller:
                 self.error = ""
             sent, reply = tx.hex(" ").upper(), rx.hex(" ").upper()
             status = ("关", "开")[state] if state is not None else "未确认"
-            self.note(source, f"{PINS[channel-1]} {status} {tx.hex().upper()}→{rx.hex().upper() or '—'}")
+            self.note(source, PINS[channel-1], status, f"TX: {sent}", f"RX: {reply or '—'}")
             return dict(mode=self.mode, channel=PINS[channel-1], state=state, tx=sent, rx=reply)
         except Exception as exc:
             self.error, self.raw = str(exc), None
+            if not self.reconnecting:
+                self.note(source or "USB", PINS[channel-1], "失败",
+                          f"TX: {tx.hex(' ').upper()}", str(exc))
             if self.reopen and not self.done.is_set():
-                if not self.reconnecting:
-                    self.note(source or "USB", f"{PINS[channel-1]} 失败 {tx.hex().upper()} {exc}")
                 self.disconnect()
-            else:
-                self.note(source, f"{tx.hex(' ')}   {exc}")
             raise
 
     def disconnect(self):
@@ -130,7 +129,7 @@ class Controller:
                         self.missing = True
                         if self.on_missing:
                             self.on_missing()
-                    elif not self.missing and self.history and not self.history[0].endswith(self.error):
+                    elif not self.missing and self.history and not self.history[0][-1].endswith(self.error):
                         self.note("USB", f"重连失败 {exc}")
                     raise IOError(self.error) from exc
             levels = {name:self.exchange(i, 5, source)["state"] for i,name in enumerate(PINS,1)}

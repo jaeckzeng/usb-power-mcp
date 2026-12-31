@@ -15,7 +15,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 exe = Path(sys.argv[1]).resolve()
-title = "USB Power MCP v1.1.0"
+title = "USB Power MCP v1.1.1"
 if gui.FindWindow(None,title):
     raise RuntimeError("Exit the existing desktop before testing")
 profile = tempfile.TemporaryDirectory()

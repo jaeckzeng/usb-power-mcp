@@ -7,11 +7,15 @@ class ProtocolTests(unittest.TestCase):
     def test_activity(self):
         ctrl = Controller("mock", PINS)
         ctrl.write("POWER", 2, "本机")
-        self.assertEqual(ctrl.history[0][9:], "POWER 开 A00104A5→A00101A2")
+        self.assertEqual(ctrl.history[0][1:], ("本机", "POWER", "开", "TX: A0 01 04 A5", "RX: A0 01 01 A2"))
         ctrl.write("POWER", 2, "本机")
-        self.assertEqual(ctrl.history[0][9:], "POWER 关 A00104A5→A00100A1")
+        self.assertEqual(ctrl.history[0][1:], ("本机", "POWER", "关", "TX: A0 01 04 A5", "RX: A0 01 00 A1"))
         ctrl.command("A00201A3", "本机 HEX")
-        self.assertIn("DATA 未确认", ctrl.history[0])
+        self.assertEqual(ctrl.history[0][1:4], ("本机", "DATA", "未确认"))
+        self.assertEqual(ctrl.history[0][-1], "RX: —")
+        for source in ("MCP 读", "MCP 写", "MCP HEX", "REST"):
+            ctrl.read(source)
+            self.assertEqual(ctrl.history[0][1:4], (source.split()[0], "DATA", "开"))
 
     def test_unplug_policy(self):
         from service import Service
@@ -32,7 +36,7 @@ class ProtocolTests(unittest.TestCase):
                     ctrl.read(None)
             self.assertEqual(worker.http.should_exit, not enabled)
             self.assertEqual(worker.cancel.is_set(), not enabled)
-            self.assertEqual(sum("COM20 设备已断开" in line for line in ctrl.history), 1)
+            self.assertEqual(sum("COM20 设备已断开" in " ".join(line) for line in ctrl.history), 1)
             ctrl.retry_at = 0
             if enabled:
                 ctrl.read(None)
@@ -92,7 +96,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(ctrl.read(None)["levels"], {"POWER": 1, "DATA": 0})
         self.assertFalse(ctrl.reconnecting)
         self.assertFalse(ctrl.error)
-        self.assertIn("WinError 31", ctrl.history[-1])
+        self.assertIn("WinError 31", ctrl.history[-1][-1])
         self.assertEqual([c.args[0] for c in new.write.call_args_list],
                          [frame(1, 5), frame(2, 5)])
         ctrl.close()

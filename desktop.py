@@ -1,7 +1,7 @@
 import os, sys, json, secrets, socket, ipaddress, traceback
 from pathlib import Path
 
-TITLE = "USB Power MCP v1.1.1-preview"
+TITLE = "USB Power MCP v1.1.1"
 restore_event = None
 
 if sys.platform == "win32":
@@ -71,6 +71,36 @@ class Tray(wx.adv.TaskBarIcon):
         for key, label, _ in self.actions:
             menu.Append(int(key), self.frame.tr(label))
         return menu
+
+class ActivityList(wx.VListBox):
+    """Draw columns at measured offsets. Event messages span the remaining row."""
+    def __init__(self, parent):
+        super().__init__(parent, style=wx.BORDER_SUNKEN)
+        self.rows = ()
+
+    def OnMeasureItem(self, index):
+        return self.GetCharHeight() + self.FromDIP(4)
+
+    def OnDrawItem(self, dc, rect, index):
+        dc.SetFont(self.GetFont())
+        colour = wx.SYS_COLOUR_HIGHLIGHTTEXT if self.IsSelected(index) else wx.SYS_COLOUR_WINDOWTEXT
+        dc.SetTextForeground(wx.SystemSettings.GetColour(colour))
+        x = rect.x + self.FromDIP(4)
+        y = rect.y + (rect.height - self.GetCharHeight()) // 2
+        for i, value in enumerate(self.rows[index]):
+            dc.DrawText(value, x, y)
+            if i < len(self.widths):
+                x += self.widths[i]
+
+    def set_rows(self, rows):
+        self.rows = rows
+        # Measure with the active Windows font, including CJK fallback and DPI.
+        self.widths = [max(self.GetTextExtent(row[i])[0] for row in rows
+                           if i < len(row) - 1) + self.FromDIP(10)
+                       for i in range(max(map(len, rows), default=1) - 1)]
+        self.SetItemCount(len(rows))
+        self.Refresh()
+
 
 class Frame(wx.Frame):
     def __init__(self):
@@ -228,7 +258,7 @@ class Frame(wx.Frame):
         self.health = wx.StaticText(p,label="未连接",size=self.FromDIP((303,-1)),style=wx.ST_NO_AUTORESIZE)
         box.Add(self.health,0,wx.BOTTOM,self.FromDIP(12))
         section("最近操作（最新 100 条）")
-        self.history = wx.ListBox(p, style=wx.LB_SINGLE | wx.LB_ALWAYS_SB | wx.LB_HSCROLL)
+        self.history = ActivityList(p)
         self.history.SetMinSize((grid.GetMinSize().width,
                                  7 * self.history.GetCharHeight() + self.FromDIP(30)))
         self.history_rows = ()
@@ -322,8 +352,7 @@ class Frame(wx.Frame):
         self.set_status(key, **values)
         active = self.worker and self.running and not self.worker.cancel.is_set()
         self.update_panel(self.worker.controller if active else None)
-        for i, line in enumerate(self.history_rows):
-            self.history.SetString(i, self.detail(line))
+        self.history.set_rows(self.display_rows(self.history_rows))
         self.show_details()
 
     def device_text(self, label):
@@ -507,27 +536,31 @@ class Frame(wx.Frame):
         if w and self.running and not w.cancel.is_set() and pin in w.cfg["outputs"]:
             w.controller.commands.put((pin,level))
 
+    def display_rows(self, rows):
+        return tuple(tuple(self.detail(value) for value in row) for row in rows)
+
     def show_details(self):
         index = self.history.GetSelection()
-        if self.history_rows:
-            self.details.ChangeValue(self.detail(self.history_rows[max(0, index)]))
+        row = self.history.rows[max(0, index)] if self.history.rows else ()
+        self.details.ChangeValue("  ".join(row))
 
     def update_history(self, rows):
         previous = self.history_rows
         if rows is previous:
             return
         # Anchor a scrolled view even when identical operations share a timestamp.
-        top = max(0, self.history.GetTopItem())
+        top = self.history.GetVisibleBegin() if previous else 0
         selected = self.history.GetSelection()
         shift = next((i for i, line in enumerate(rows)
                       if previous and line is previous[0]), len(rows))
         self.history.Freeze()
         try:
-            self.history.SetItems([self.detail(line) for line in rows])
+            self.history.SetSelection(wx.NOT_FOUND)
+            self.history.set_rows(self.display_rows(rows))
             if selected >= 0 and selected + shift < len(rows):
                 self.history.SetSelection(selected + shift)
             if rows:
-                self.history.SetFirstItem(min(top + shift, len(rows)-1) if top else 0)
+                self.history.ScrollToRow(min(top + shift, len(rows)-1) if top else 0)
             self.history_rows = rows
             self.show_details()
         finally:
